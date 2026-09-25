@@ -1,0 +1,251 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  overflow-x: hidden;
+  font-family: 'Helvetica Neue ME', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+/*
+ * Display type for the home headlines.
+ *
+ * The sans stack has no Chinese glyphs, so Chinese copy was silently falling
+ * back to the system gothic — correct but blunt. A light Song serif is what
+ * gives the headlines their flowing, calligraphic stroke, and the system Song
+ * faces sit behind it so the look survives a font that never arrives.
+ *
+ * Weight is deliberately left to the caller: the headlines are set at 200/300.
+ */
+.font-display {
+  font-family: 'Noto Serif SC', 'Songti SC', 'Source Han Serif SC', STSong, serif;
+}
+
+/*
+ * Drawn surfaces for the home sequence. Only one photograph is ever fetched, so
+ * the screens after the opening are built from CSS instead — both near-black, so
+ * the white copy keeps its contrast without needing a scrim over the top.
+ */
+
+/*
+ * Second surface: deep space.
+ *
+ * The quiet screen, sitting between the photograph and the aurora. A near-black
+ * navy with two very faint cold blooms drifting through it — about a third as
+ * bright as .stage-aurora and close to monochrome, so the closing screen still
+ * reads as the one that lights up.
+ *
+ * Nothing here is a hairline: the only structure is light. Motion lives in
+ * transform only, which keeps it on the compositor rather than repainting
+ * gradients.
+ */
+.stage-deep {
+  background-color: #080d14;
+  background-image:
+    radial-gradient(58% 64% at 32% 36%, rgba(56, 132, 255, 0.17) 0%, transparent 70%),
+    radial-gradient(54% 60% at 74% 74%, rgba(45, 212, 191, 0.11) 0%, transparent 72%);
+}
+
+.stage-deep::before,
+.stage-deep::after {
+  content: '';
+  position: absolute;
+  inset: -26%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Blue bloom: the wider, slower pass. */
+.stage-deep::before {
+  background: radial-gradient(circle at 34% 38%, rgba(56, 132, 255, 0.2) 0%, transparent 46%);
+  filter: blur(56px);
+  animation: deep-drift-a 44s ease-in-out infinite alternate;
+}
+
+/* Teal bloom: offset clock and lower opacity, so the two never beat together. */
+.stage-deep::after {
+  background: radial-gradient(circle at 70% 72%, rgba(45, 212, 191, 0.15) 0%, transparent 48%);
+  filter: blur(64px);
+  animation: deep-drift-b 53s ease-in-out infinite alternate;
+}
+
+@keyframes deep-drift-a {
+  from {
+    transform: translate3d(-2.5%, -1.8%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(2.8%, 2.2%, 0) scale(1.07);
+  }
+}
+
+@keyframes deep-drift-b {
+  from {
+    transform: translate3d(2.4%, 1.6%, 0) scale(1.05);
+  }
+  to {
+    transform: translate3d(-2.6%, -2.4%, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-deep::before,
+  .stage-deep::after {
+    animation: none;
+  }
+}
+
+/*
+ * Third surface: an aurora field.
+ *
+ * The closing screen is no longer a flat navy wash. It is a slow drift of
+ * blurred colour — soft radial blooms on a near-black base, plus two oversized
+ * gradient layers melted by a heavy blur — so the empty screen breathes instead
+ * of standing still. Nothing here is a hairline: the only structure is light.
+ *
+ * The two layers run on different clocks (24s / 31s) and drift in opposite
+ * directions, so they never beat in sync. Motion lives in transform and opacity
+ * only, which keeps it on the compositor rather than repainting gradients.
+ * Hues stay on the cool side of the spectrum to sit under the navy the rest of
+ * the site is built from, and the base stays near-black so the white copy keeps
+ * its contrast no matter which blob is passing underneath.
+ */
+.stage-aurora {
+  background-color: #060a11;
+  background-image:
+    radial-gradient(44% 54% at 20% 28%, rgba(56, 132, 255, 0.4) 0%, transparent 68%),
+    radial-gradient(46% 56% at 80% 24%, rgba(34, 211, 238, 0.26) 0%, transparent 68%),
+    radial-gradient(52% 60% at 64% 80%, rgba(99, 102, 241, 0.32) 0%, transparent 70%),
+    radial-gradient(40% 50% at 28% 84%, rgba(124, 92, 246, 0.22) 0%, transparent 68%);
+}
+
+.stage-aurora::before,
+.stage-aurora::after {
+  content: '';
+  position: absolute;
+  inset: -28%;
+  pointer-events: none;
+}
+
+/* Cool band: the wider, slower pass of blue and teal. */
+.stage-aurora::before {
+  background:
+    radial-gradient(circle at 28% 34%, rgba(56, 132, 255, 0.5) 0%, transparent 42%),
+    radial-gradient(circle at 74% 30%, rgba(45, 212, 191, 0.34) 0%, transparent 44%);
+  filter: blur(64px) saturate(1.25);
+  animation: aurora-drift-a 24s ease-in-out infinite alternate;
+}
+
+/* Violet band: offset clock and lower opacity, so the two never beat together. */
+.stage-aurora::after {
+  background:
+    radial-gradient(circle at 64% 74%, rgba(99, 102, 241, 0.44) 0%, transparent 46%),
+    radial-gradient(circle at 26% 80%, rgba(124, 92, 246, 0.3) 0%, transparent 44%);
+  filter: blur(76px) saturate(1.2);
+  opacity: 0.85;
+  animation: aurora-drift-b 31s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-drift-a {
+  from {
+    transform: translate3d(-6%, -3%, 0) rotate(-4deg) scale(1.02);
+  }
+  to {
+    transform: translate3d(7%, 4%, 0) rotate(6deg) scale(1.14);
+  }
+}
+
+@keyframes aurora-drift-b {
+  from {
+    transform: translate3d(6%, 5%, 0) rotate(5deg) scale(1.12);
+  }
+  to {
+    transform: translate3d(-7%, -4%, 0) rotate(-6deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-aurora::before,
+  .stage-aurora::after {
+    animation: none;
+  }
+}
+
+/*
+ * Home backplate, on both the WebGL canvas and the plain-image fallback. The
+ * slow push-in runs on its own clock so the photograph keeps breathing while
+ * the page sits idle; scroll adds a separate scale on the wrapper above it.
+ *
+ * The keyframes animate `scale` rather than `transform` on purpose: animation
+ * declarations outrank inline styles, so a `transform` keyframe would silently
+ * swallow the wrapper's scroll scale. Keeping them on separate properties lets
+ * the two compose.
+ */
+.hero-plate {
+  animation: hero-push 34s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;
+}
+
+@keyframes hero-push {
+  from {
+    scale: 1.02;
+  }
+  to {
+    scale: 1.1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-plate {
+    animation: none;
+    scale: 1.06;
+  }
+}
+
+/*
+ * About roster — hovering one person quiets the rest.
+ * The dimming lives on an inner element because the row itself carries an
+ * inline opacity from its reveal, and inline styles would win over these rules.
+ * Only on devices with a real pointer: touch has no hover to undo the dimming.
+ */
+.roster-line {
+  opacity: 0.12;
+}
+
+.roster-contact {
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: border-color 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.roster-contact:hover {
+  border-bottom-color: currentColor;
+}
+
+@media (hover: hover) {
+  .roster-dim {
+    transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .roster:hover .roster-dim {
+    opacity: 0.34;
+  }
+
+  .roster:hover .roster-dim:hover {
+    opacity: 1;
+  }
+
+  .roster-name {
+    transition: transform 400ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .roster-dim:hover .roster-name {
+    transform: translateX(5px);
+  }
+
+  .roster-dim:hover .roster-line {
+    opacity: 0.34;
+  }
+}

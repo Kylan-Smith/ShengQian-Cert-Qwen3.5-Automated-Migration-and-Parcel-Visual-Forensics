@@ -45,6 +45,9 @@ MAX_REQUEST_BYTES = 128 * 1024 * 1024  # 批量保存会携带全部样本的 ba
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 EVIDENCE_PROMPT_FILE = MIGRATION_DEMO / "evidence_prompt.txt"
 
+# 第 1 步 BRISQUE 预筛判定图像模糊时，直接归类补拍方向的固定理由。
+BLURRED_REASON = "补拍建议：BRISQUE 预筛判定图像模糊，无法完成损伤判断，请重新拍摄一张清晰、无失焦的包裹照片后再次检测。"
+
 
 def _evidence_prompt() -> str:
     return EVIDENCE_PROMPT_FILE.read_text(encoding="utf-8").strip()
@@ -137,7 +140,80 @@ def _batch_clear_all() -> None:
                 shutil.rmtree(child)
 
 
-def _batch_image(batch_id: str, index: str) -> tuple[bytes, str]:
+def _batch_pending() -> dict:
+    """异常处理（补拍队列）数据源：扫描 batch_history 下所有批量记录，
+    把其中已完成检测的样本摊平成待办条目返回。是否真的"需补拍"由前端统一
+    的 refireReason() 口径判定，服务端不重复实现分类规则。"""
+    items = []
+    if BATCH_HISTORY.is_dir():
+        for path in sorted(BATCH_HISTORY.glob("*/record.json")):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            batch_id = record.get("batch_id") or path.parent.name
+            for index, sample in enumerate(record.get("samples") or []):
+                if sample.get("status") != "done":
+                    continue
+                items.append({
+                    "batch_id": batch_id,
+                    "index": index,
+                    "name": sample.get("name"),
+                    "case_id": sample.get("case_id"),
+                    "image_url": sample.get("image_url"),
+                    "elapsed_seconds": sample.get("elapsed_seconds"),
+                    "structured": sample.get("structured"),
+                    "recheck": sample.get("recheck"),
+                    "finished_at": record.get("finished_at"),
+                })
+    items.sort(key=lambda item: item.get("finished_at") or "", reverse=True)
+    return {"ok": True, "items": items}
+
+
+def _batch_recheck_save(payload: dict) -> dict:
+    """补拍复检结果就地写回对应的 batch_history/record.json。
+    初检 structured 永久保留，复检结果累积在 samples[index].recheck，
+    复检次数由服务端累加，前端刷新后读到的即为最新有效结果。"""
+    batch_id = _sanitize_batch_id(payload.get("batch_id"))
+    record_path = _batch_dir(batch_id) / "record.json"
+    if not record_path.is_file():
+        raise ValueError("batch record not found")
+    try:
+        index = int(payload.get("index"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("sample index is required") from exc
+
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    samples = record.get("samples") or []
+    if index < 0 or index >= len(samples):
+        raise ValueError("sample index out of range")
+
+    sample = samples[index]
+    previous = sample.get("recheck") if isinstance(sample.get("recheck"), dict) else {}
+
+    # 补拍照片与初检图片同目录存放（{index}_recheck.jpg），刷新后仍可回看。
+    recheck_image_url = previous.get("image_url")
+    decoded = _decode_image_data(payload.get("image_data"))
+    if decoded:
+        raw, suffix = decoded
+        images_dir = _batch_dir(batch_id) / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+        for stale in sorted(images_dir.glob(f"{index}_recheck.*")):
+            stale.unlink()
+        (images_dir / f"{index}_recheck{suffix}").write_bytes(raw)
+        recheck_image_url = f"/api/batch/image?id={batch_id}&idx={index}&recheck=1"
+
+    sample["recheck"] = {
+        "count": int(previous.get("count") or 0) + 1,
+        "structured": payload.get("structured"),
+        "elapsed_seconds": payload.get("elapsed_seconds"),
+        "image_url": recheck_image_url,
+    }
+    record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"ok": True, "batch_id": batch_id, "index": index, "recheck": sample["recheck"]}
+
+
+def _batch_image(batch_id: str, index: str, recheck: bool = False) -> tuple[bytes, str]:
     directory = _batch_dir(batch_id) / "images"
     try:
         ordinal = int(index)
@@ -145,7 +221,8 @@ def _batch_image(batch_id: str, index: str) -> tuple[bytes, str]:
         ordinal = -1
     if ordinal < 0 or not directory.is_dir():
         raise ValueError("batch image not found")
-    candidates = sorted(directory.glob(f"{ordinal}.*"))
+    pattern = f"{ordinal}_recheck.*" if recheck else f"{ordinal}.*"
+    candidates = sorted(directory.glob(pattern))
     if not candidates:
         raise ValueError("batch image not found")
     image = candidates[0]
@@ -163,6 +240,7 @@ def _clean_recheck(value) -> dict | None:
         "count": int(value.get("count") or 0),
         "structured": structured,
         "elapsed_seconds": value.get("elapsed_seconds"),
+        "image_url": value.get("image_url"),
     }
 
 
@@ -315,8 +393,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, _batch_list())
             if parsed.path == "/api/batch/get":
                 return self._json(HTTPStatus.OK, _batch_record(query.get("id", [""])[0]))
+            if parsed.path == "/api/batch/pending":
+                return self._json(HTTPStatus.OK, _batch_pending())
             if parsed.path == "/api/batch/image":
-                body, content_type = _batch_image(query.get("id", [""])[0], query.get("idx", [""])[0])
+                body, content_type = _batch_image(
+                    query.get("id", [""])[0],
+                    query.get("idx", [""])[0],
+                    recheck=query.get("recheck", [""])[0] == "1",
+                )
                 return self._send(HTTPStatus.OK, body, content_type)
             return self._error("not found", HTTPStatus.NOT_FOUND)
         except (OSError, ValueError, ConfigError) as exc:
@@ -346,6 +430,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, self._infer_local(payload))
             if parsed.path == "/api/batch/save":
                 return self._json(HTTPStatus.OK, _batch_save(payload))
+            if parsed.path == "/api/batch/recheck-save":
+                return self._json(HTTPStatus.OK, _batch_recheck_save(payload))
             if parsed.path == "/api/batch/delete":
                 _batch_delete(_sanitize_batch_id(payload.get("id")))
                 return self._json(HTTPStatus.OK, {"ok": True})
@@ -369,7 +455,8 @@ class Handler(BaseHTTPRequestHandler):
         dcp = Path(str(payload.get("dcp", ""))).expanduser()
         if not model or not dataset or not dcp:
             raise ValueError("model, dataset and dcp paths are required")
-        run_dir = RUNS / time.strftime("%Y%m%d_%H%M%S")
+        # 运行配置固定写入单一目录，避免每次生成时间戳目录堆积 yaml 占用空间。
+        run_dir = RUNS / "runtime"
         run_dir.mkdir(parents=True, exist_ok=True)
         config = run_dir / "qwen3_5_runtime.yaml"
         manifest = prepare_config(DEFAULT_CONFIG, config, model, dataset, dcp)
@@ -419,6 +506,59 @@ class Handler(BaseHTTPRequestHandler):
         requested_case = str(payload.get("case_id", "")).strip()
         case_id = "".join(character for character in requested_case if character.isalnum() or character in "-_")[:64]
         case_id = case_id or f"CASE-{time.strftime('%Y%m%d-%H%M%S')}"
+
+        # ---- 第 1 步：BRISQUE 图像质量预筛（本地零模型，速度快，CPU 即可） ----
+        # 先判定图像"清晰 / 模糊"。模糊图像直接归类到补拍方向，跳过千问视觉大模型；
+        # 清晰图像才继续调用千问模型做遮挡 / 证据充分性 / 损伤 / 是否补拍的分类。
+        import io
+        import time as _time
+
+        from PIL import Image
+        import brisque
+
+        bq_elapsed = 0.0
+        bq = None
+        try:
+            bq_start = _time.perf_counter()
+            bq = brisque.quality_score(Image.open(io.BytesIO(image_bytes)))
+            bq_elapsed = _time.perf_counter() - bq_start
+        except Exception as exc:  # BRISQUE 预筛失败不阻断主流程，回退到直接走模型
+            bq = {"score": None, "blurred": False, "error": str(exc)}
+
+        if bq and bq.get("blurred"):
+            # 图像模糊：不调用千问模型，直接以"图片质量模糊"为由归类到补拍方向。
+            structured = {
+                "image_quality": "blurred",
+                "package_status": "unassessable",
+                "visible_findings": [],
+                "normal_observations": [],
+                "evidence_location": [],
+                "follow_up_shots": [BLURRED_REASON],
+                "human_review": True,
+            }
+            inference = {
+                "status": "pass",
+                "device": "brisque",
+                "dtype": "n/a",
+                "model_path": None,
+                "image": None,
+                "prompt": "BRISQUE 预筛判定图像模糊，跳过视觉大模型推理。",
+                "output": None,
+                "new_tokens": 0,
+                "elapsed_seconds": bq_elapsed,
+                "brisque": bq,
+            }
+            return {
+                "ok": True,
+                "case_id": case_id,
+                "runtime": "brisque_prescreen",
+                "npu_verified": False,
+                "inference": inference,
+                "structured": structured,
+                "run_dir": None,
+            }
+
+        # ---- 第 2 步：图像清晰，调用千问视觉模型做完整检测（遮挡 / 证据 / 损伤 / 补拍） ----
         # 推理输入图与中间结果写入临时目录，函数返回时自动删除，不在 workbench_runs 留存任何文件。
         with tempfile.TemporaryDirectory(prefix="infer_") as temp_dir:
             run_dir = Path(temp_dir)
